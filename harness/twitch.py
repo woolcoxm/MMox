@@ -138,7 +138,7 @@ class TwitchStream:
             return self.status()
         if not self.settings.twitch_stream_key:
             self.state = "offline"
-            self.error = "No TWITCH_STREAM_KEY in .env.local. Add your Twitch stream key, then restart Mox."
+            self.error = "No active TWITCH_STREAM_KEY in .env.local. Add it without a leading # (a # makes it a comment), then restart Mox."
             self._publish()
             return self.status()
         ffmpeg = self._ffmpeg()

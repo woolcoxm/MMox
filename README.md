@@ -119,6 +119,10 @@ TWITCH_STREAM_KEY=your_stream_key_here
 # TWITCH_AUDIO_DEVICE=Microphone (JBL Quantum350 Wireless)
 ```
 
+- **`TWITCH_STREAM_KEY`** is required. Put the key after `=` with **no leading `#`**; a line beginning with `#` is treated as a comment and ignored. Restart Mox after editing.
+- **`TWITCH_AUDIO_DEVICE`** is optional. Leave it commented out for the default silent audio track. To broadcast a microphone, uncomment the line and use the device's exact name from `ffmpeg -hide_banner -list_devices true -f dshow -i dummy` (the names marked `(audio)`). On this machine those include `Microphone (JBL Quantum350 Wireless)`, `Microphone (SPCA2650 AV Camera)`, `Microphone (POROSVOC)`, and `Microphone (High Definition Audio Device)`.
+- The microphone option adds **your microphone only**; Mox's synthesized voice is not mixed into the Twitch audio yet. Keep it commented out if you want a silent track.
+
 Restart Mox, open Studio, and click **GO LIVE**. Keep the Studio window visible while broadcasting. Twitch's stream title/category are not set through RTMP; use your Twitch dashboard for those.
 
 ## Setup from a clean checkout

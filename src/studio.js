@@ -345,7 +345,7 @@
       els.goLiveBtn.classList.toggle('live', live);
       els.goLiveBtn.disabled = !S.connected;
       els.goLiveBtn.title = S.stream.error || (S.stream.hasKey === false
-        ? 'Add TWITCH_STREAM_KEY to .env.local, then restart Mox and press GO LIVE'
+        ? 'Add TWITCH_STREAM_KEY to .env.local without a leading #, then restart Mox and press GO LIVE'
         : 'Stream the Studio window to Twitch');
     }
   }
@@ -807,7 +807,7 @@
     }
     els.twitchStatus.textContent = text;
     els.twitchMeta.title = st.error || (st.hasKey === false
-      ? 'Add TWITCH_STREAM_KEY to .env.local, then restart Mox.'
+      ? 'Add TWITCH_STREAM_KEY to .env.local without a leading #, then restart Mox.'
       : st.hasAudio ? 'Microphone audio is included in this broadcast.' : 'Silent audio track; no microphone is broadcast.');
   }
 
