@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; worker-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'">
+  <title>Mox — Voice Room</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app" class="app" data-state="booting" data-connected="false" data-engaged="false">
+    <header class="titlebar" id="titlebar">
+      <div class="brand" aria-label="Mox Voice Room">
+        <span class="brand-mark">MOX</span>
+        <span class="brand-divider"></span>
+        <span class="brand-sub">VOICE ROOM</span>
+        <span class="brand-ch">CH-03</span>
+      </div>
+      <div class="titlebar-right">
+        <button id="studioBtn" class="studio-toggle" type="button" title="Open the Studio control room">STUDIO</button>
+        <div class="onair" id="onAir" title="Microphone engagement">
+          <i></i><span id="onAirLabel">OFF AIR</span>
+        </div>
+        <div class="win-actions">
+          <button id="pinBtn" class="win-btn pin" type="button" title="Always on top (click to toggle)" aria-label="Toggle always on top" aria-pressed="true">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.2 1.8h5.6L9.6 6l2 2.2H4.4L6.4 6 5.2 1.8Zm2.8 6.4v6"/></svg>
+          </button>
+          <button id="minBtn" class="win-btn" type="button" title="Minimize" aria-label="Minimize">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg>
+          </button>
+          <button id="closeBtn" class="win-btn close" type="button" title="Close" aria-label="Close">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="stage" id="stage" aria-label="Mox, an animated broadcast head">
+      <canvas id="avatar" aria-label="Mox's face"></canvas>
+      <div class="stage-fx" aria-hidden="true"></div>
+      <div class="hud hud-tl"><span class="rec-dot" aria-hidden="true"></span><span>CH-03 // <b id="hudChannel">STANDBY</b></span></div>
+      <div class="hud hud-tr"><span id="hudModel">LOCAL SPEECH</span></div>
+      <div class="signal" aria-hidden="true">
+        <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+      </div>
+      <div class="live-caption" id="liveCaption" data-role="" aria-live="polite">
+        <span class="live-tag" id="liveTag"></span><span id="liveText"></span>
+      </div>
+    </main>
+
+    <section class="deck" aria-label="Conversation controls">
+      <div class="status-row">
+        <div class="status-left">
+          <span class="status-light" aria-hidden="true"></span>
+          <span id="statusLabel">WAKING</span>
+          <span id="statusDetail" class="status-detail"></span>
+        </div>
+        <div class="latency" id="latencyReadout" title="Most recent reply. REPLY = silence detection + speech recognition + model + voice. BARGE = local speech onset to silence when Mox was interrupted.">
+          <span>REPLY <b id="metricReply">—</b></span>
+          <span>BARGE <b id="metricBarge">—</b></span>
+        </div>
+      </div>
+
+      <div class="conversation" id="conversation" role="log" aria-live="polite" aria-label="Transcript">
+        <div class="empty-convo" id="emptyConvo">A voice in the room. Click <b>WAKE MOX</b> or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>.</div>
+      </div>
+
+      <div class="controls">
+        <button id="wakeBtn" class="control primary" type="button" title="Wake / sleep Mox (Ctrl+Shift+Space)">
+          <span class="wake-glyph" aria-hidden="true"></span><span id="wakeLabel">WAKE MOX</span>
+        </button>
+        <button id="voiceBtn" class="control" type="button" title="Switch Mox's voice">
+          VOICE <span id="voiceLabel">HEART</span>
+        </button>
+        <button id="stopBtn" class="control stop" type="button" title="Stop Mox mid-thought (Esc)">STOP</button>
+        <button id="resetBtn" class="control" type="button" title="Start a fresh conversation">NEW</button>
+      </div>
+
+      <form id="composer" class="composer" autocomplete="off">
+        <span class="prompt" aria-hidden="true">&gt;</span>
+        <input id="textInput" type="text" maxlength="1000" placeholder="Type to Mox if the mic isn't handy…" aria-label="Message Mox" autocomplete="off" spellcheck="false">
+        <button id="sendBtn" class="send" type="submit" title="Send typed message">SEND</button>
+      </form>
+    </section>
+
+    <aside class="studio-panel" id="studioPanel" aria-label="Mox Studio control room">
+      <header class="studio-head">
+        <div class="studio-title"><span class="studio-kicker">MOX //</span> CONTROL ROOM</div>
+        <div class="studio-head-right">
+          <div class="twitch-meta" id="twitchMeta" data-state="offline" title="Twitch broadcast status">
+            <i class="twitch-dot" aria-hidden="true"></i><span id="twitchStatus">TWITCH OFFLINE</span>
+          </div>
+          <button id="goLiveBtn" class="studio-btn twitch-btn" type="button" title="Stream the Studio window to Twitch">GO LIVE</button>
+          <button id="studioCompactBtn" class="studio-btn" type="button" title="Back to the compact companion">COMPACT</button>
+        </div>
+      </header>
+
+      <section class="studio-task" aria-label="Coding assignment">
+        <div class="studio-task-label"><span>ASSIGNMENT</span><b id="studioTaskState">READY</b></div>
+        <div class="studio-task-row">
+          <input id="studioTaskInput" type="text" maxlength="2000" placeholder="Tell Mox what to build, fix, or investigate…" aria-label="Assign a coding task to Mox" autocomplete="off" spellcheck="false">
+          <button id="studioStartBtn" class="studio-btn accent" type="button">START TASK</button>
+          <button id="studioCancelBtn" class="studio-btn danger" type="button" disabled>CANCEL</button>
+        </div>
+        <div class="studio-workspace"><span>WORKSPACE</span><b id="studioWorkspace">—</b><span id="studioTaskNow"></span></div>
+      </section>
+
+      <section class="agents-wrap" aria-label="Agents">
+        <div class="section-head"><span>AGENTS</span><span id="studioRosterMeta">4 roles</span></div>
+        <div class="agent-roster" id="agentRoster"></div>
+      </section>
+
+      <section class="work-pane" aria-label="Task detail">
+        <nav class="work-tabs" role="tablist" aria-label="Work views">
+          <button data-tab="plan" class="work-tab active" type="button" role="tab" aria-selected="true">PLAN</button>
+          <button data-tab="changes" class="work-tab" type="button" role="tab" aria-selected="false">CHANGES <span id="changesBadge" class="tab-badge" hidden>0</span></button>
+          <button data-tab="approvals" class="work-tab" type="button" role="tab" aria-selected="false">APPROVALS <span id="approvalsBadge" class="tab-badge warn" hidden>0</span></button>
+          <button data-tab="llm" class="work-tab" type="button" role="tab" aria-selected="false">LLM</button>
+          <span class="work-pane-spacer"></span>
+          <span id="workPaneMeta" class="work-pane-meta"></span>
+        </nav>
+        <div class="work-pane-body active" id="panePlan" data-pane="plan">
+          <div class="empty-work">No job yet. Give Mox a real task above — or just tell him out loud.</div>
+        </div>
+        <div class="work-pane-body" id="paneChanges" data-pane="changes">
+          <div class="empty-work">Files Mox changes will show up here as diffs, with a checkpoint taken before the first edit.</div>
+        </div>
+        <div class="work-pane-body" id="paneApprovals" data-pane="approvals">
+          <div class="empty-work">Nothing needs your permission. Routine file work and tests run autonomously; risky commands will wait here.</div>
+        </div>
+        <div class="work-pane-body" id="paneLlm" data-pane="llm">
+          <div class="llm-head"><span id="llmAgentName">NO ACTIVE AGENT</span><span id="llmMeta"></span></div>
+          <pre class="llm-stream" id="llmStream"></pre>
+        </div>
+      </section>
+
+      <section class="feed-wrap" aria-label="Live activity">
+        <div class="section-head"><span>LIVE ACTIVITY</span><span id="feedMeta">WAITING FOR WORK</span></div>
+        <div class="activity-feed" id="activityFeed" aria-live="polite"></div>
+      </section>
+    </aside>
+
+    <div class="toasts" id="toasts" aria-live="polite"></div>
+    <div class="boot-shade" id="bootShade">
+      <div class="boot-inner"><span class="boot-dot"></span><span id="bootText">CONNECTING TO LOCAL NODE</span></div>
+    </div>
+  </div>
+
+  <script src="./avatar.js"></script>
+  <script src="./audio.js"></script>
+  <script src="./app.js"></script>
+  <script src="./studio.js"></script>
+</body>
+</html>

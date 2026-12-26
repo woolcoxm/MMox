@@ -1,0 +1,24 @@
+{
+  "name": "voice-room",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Mox — a local, real-time voice companion for coding.",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "start": "node scripts/start.mjs",
+    "setup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup.ps1",
+    "mock:llm": "node scripts/mock-llm.mjs",
+    "probe:llm": "node scripts/probe-llm.mjs",
+    "test:python": ".venv\\Scripts\\python.exe -m pytest voice/tests harness/tests -q",
+    "test:ui": "node scripts/test-electron.mjs",
+    "test:studio": "node scripts/test-studio.mjs",
+    "test:voice-delegation": "node scripts/test-voice-delegation.mjs",
+    "test:twitch": "node scripts/test-twitch-electron.mjs",
+    "test:remediation-ui": "node scripts/test-remediation-ui.mjs",
+    "test": "pnpm test:python && pnpm test:ui"
+  },
+  "devDependencies": {
+    "electron": "43.10.1",
+    "playwright-core": "^1.66.1"
+  }
+}

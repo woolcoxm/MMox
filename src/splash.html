@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'">
+  <title>Waking Mox</title>
+  <style>
+    :root { color-scheme: dark; --ink:#05080b; --mint:#7df5df; --coral:#ff657a; --amber:#ffc66b; --dim:#64808b; }
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: var(--ink); color: var(--mint); font-family: Bahnschrift, "Arial Narrow", "Segoe UI", sans-serif; }
+    body { display: grid; place-items: center; -webkit-app-region: drag; }
+    .noise { position: fixed; inset: 0; pointer-events: none; background:
+      repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0,0,0,.28) 2px 4px),
+      radial-gradient(ellipse at 50% 42%, rgba(125,245,223,.12), transparent 55%); }
+    .wake { width: 360px; text-align: center; }
+    .eyebrow { font: 600 12px/1.2 "Cascadia Mono", Consolas, monospace; letter-spacing: .28em; color: var(--dim); }
+    .logo { margin: 20px 0 8px; font-size: 105px; font-weight: 800; letter-spacing: -.07em; line-height: .82; color: #f7f0e1; text-shadow: 7px 0 0 rgba(255,101,122,.72), -6px 0 0 rgba(125,245,223,.72); animation: flicker 2.8s steps(1) infinite; }
+    .sub { color: var(--amber); font-size: 19px; letter-spacing: .14em; }
+    .bar { height: 3px; margin: 36px auto 14px; width: 100%; background: #10202a; overflow: hidden; }
+    .bar::after { content: ""; display: block; width: 36%; height: 100%; background: var(--mint); animation: slide 1.6s ease-in-out infinite alternate; }
+    .status { font: 400 11px/1.5 "Cascadia Mono", Consolas, monospace; letter-spacing: .12em; color: var(--dim); }
+    .status b { color: var(--mint); font-weight: 500; }
+    .foot { position: fixed; bottom: 22px; left: 0; width: 100%; display: flex; justify-content: center; gap: 18px; font: 10px "Cascadia Mono", Consolas, monospace; letter-spacing: .13em; color: #4e6670; }
+    .close { position: fixed; top: 14px; right: 16px; z-index: 3; -webkit-app-region: no-drag; border: 1px solid #26424d; background: #0b151c; color: #9cbdc6; border-radius: 50%; width: 28px; height: 28px; cursor: pointer; }
+    @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(280%); } }
+    @keyframes flicker { 0%, 92%, 100% { opacity: 1; } 93% { opacity: .72; } 94% { opacity: 1; } 96% { opacity: .86; } 97% { opacity: 1; } }
+  </style>
+</head>
+<body>
+  <button class="close" title="Close" aria-label="Close" onclick="window.voiceRoom?.windowControls.close()">×</button>
+  <div class="noise"></div>
+  <div class="wake">
+    <div class="eyebrow">VOICE ROOM // LOCAL NODE</div>
+    <div class="logo">MOX</div>
+    <div class="sub">WAKING THE VOICE</div>
+    <div class="bar"></div>
+    <div class="status">LOADING <b>KOKORO + WHISPER</b> ON THIS MACHINE<br>FIRST WAKE USUALLY TAKES 15–25 SECONDS</div>
+  </div>
+  <div class="foot"><span>NO CLOUD VOICE</span><span>NO TELEMETRY</span><span>CH-03</span></div>
+</body>
+</html>
