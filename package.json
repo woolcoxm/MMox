@@ -13,6 +13,7 @@
     "test:ui": "node scripts/test-electron.mjs",
     "test:studio": "node scripts/test-studio.mjs",
     "test:voice-delegation": "node scripts/test-voice-delegation.mjs",
+    "game": "node scripts/serve-game.mjs",
     "test:twitch": "node scripts/test-twitch-electron.mjs",
     "test:remediation-ui": "node scripts/test-remediation-ui.mjs",
     "test": "pnpm test:python && pnpm test:ui"

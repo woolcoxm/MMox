@@ -34,8 +34,9 @@ let windowMode = 'compact';
 function logLine(message) {
   try {
     fs.mkdirSync(LOG_DIR, { recursive: true });
-    if (!logStream) logStream = fs.createWriteStream(BACKEND_LOG, { flags: 'a' });
-    logStream.write(`[${new Date().toISOString()}] [electron] ${message}\n`);
+    // Append synchronously: logLine is called from exit/restart paths where the
+    // shared backend stream may already be closed or replaced.
+    fs.appendFileSync(BACKEND_LOG, `[${new Date().toISOString()}] [electron] ${message}\n`);
   } catch {
     // Logging must never take the app down.
   }
@@ -63,8 +64,12 @@ function startBackend() {
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  backend.stdout.on('data', (chunk) => logStream.write(chunk));
-  backend.stderr.on('data', (chunk) => logStream.write(chunk));
+  backend.stdout.on('data', (chunk) => {
+    if (logStream) logStream.write(chunk);
+  });
+  backend.stderr.on('data', (chunk) => {
+    if (logStream) logStream.write(chunk);
+  });
   backend.on('error', (error) => {
     lastError = `Could not launch the voice backend: ${error.message}`;
     logLine(lastError);
@@ -245,6 +250,39 @@ function registerIpc() {
   ipcMain.handle('window:get-capture-bounds', () => captureBounds());
   ipcMain.handle('window:get-mode', () => windowMode);
   ipcMain.on('app:open-logs', () => shell.showItemInFolder(BACKEND_LOG));
+  ipcMain.handle('app:restart-backend', (_event, reason) => restartBackend(String(reason || 'requested from the UI')));
+}
+
+let restarting = null;
+
+// Kill the Python backend and start a fresh one from the same workspace, then
+// reload the window. Called when Mox edited her own code and scheduled a
+// restart, or when the user asks for one from the UI.
+function restartBackend(reason = 'update applied') {
+  if (restarting) return restarting;
+  restarting = (async () => {
+    logLine(`backend restart requested: ${reason}`);
+    if (quitting) throw new Error('Mox is quitting');
+    stopBackend();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    if (quitting) throw new Error('Mox is quitting');
+    lastError = '';
+    startBackend();
+    const health = await waitForBackend(120000);
+    logLine('backend restarted; reloading window');
+    if (win && !win.isDestroyed()) await win.loadURL(APP_URL);
+    return { ok: true, instance: health.instance };
+  })()
+    .catch((error) => {
+      lastError = error.message || String(error);
+      logLine(`backend restart failed: ${lastError}`);
+      if (win && !win.isDestroyed()) showBackendError(lastError);
+      return { ok: false, error: lastError };
+    })
+    .finally(() => {
+      restarting = null;
+    });
+  return restarting;
 }
 
 function installPermissions() {
@@ -264,6 +302,10 @@ function stopBackend() {
     try {
       logStream.write(`===== Mox exit ${new Date().toISOString()} =====\n`);
     } catch {}
+    try {
+      logStream.end();
+    } catch {}
+    logStream = null;
   }
   if (!backend || backend.exitCode !== null) return;
   const pid = backend.pid;

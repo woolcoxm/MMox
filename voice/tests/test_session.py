@@ -235,6 +235,32 @@ async def test_voice_delegation_when_harness_busy_speaks_error_instead(monkeypat
 
 
 @pytest.mark.asyncio
+async def test_truncated_delegation_is_explained_plainly_instead_of_silently_lost(monkeypatch):
+    async def fake_stream(settings, messages, metrics=None, tools=None, **kwargs):
+        metrics["finish_reason"] = "length"
+        metrics["tool_calls"] = [
+            {
+                "id": "call_del",
+                "name": "delegate_coding_task",
+                "arguments": {"__parse_error__": "Unterminated string starting at: line 1 column 16"},
+            }
+        ]
+        if False:
+            yield ""
+
+    harness = FakeHarness()
+    session, conn, models, harness = make_harness_session(monkeypatch, harness, fake_stream)
+    await session.handle_control({"type": "listen.start"})
+    session._on_speech_end(SpeechEnd(audio=__import__("numpy").zeros(8000, dtype="float32"), duration_ms=500, voiced_ms=480, frame_count=16, probability=0.1))
+    assert await wait_for(lambda: "assistant.final" in conn.types())
+    final = next(e for e in conn.events if e["type"] == "assistant.final")
+    assert "lost the task details" in final["text"]
+    assert "didn't catch enough" not in final["text"]
+    assert harness.submitted == []
+    await session.close()
+
+
+@pytest.mark.asyncio
 async def test_harness_completion_is_spoken_as_an_announcement(monkeypatch):
     async def fake_stream(settings, messages, metrics=None, tools=None, **kwargs):
         if False:
@@ -255,6 +281,25 @@ async def test_harness_completion_is_spoken_as_an_announcement(monkeypatch):
     assert any(m["role"] == "assistant" and "Task complete" in m["content"] for m in session.history)
     await session.close()
     assert harness.unsubscribed
+
+
+@pytest.mark.asyncio
+async def test_self_restart_request_is_spoken(monkeypatch):
+    async def fake_stream(settings, messages, metrics=None, tools=None, **kwargs):
+        if False:
+            yield ""
+
+    harness = FakeHarness()
+    session, conn, models, harness = make_harness_session(monkeypatch, harness, fake_stream)
+    await session.handle_control({"type": "listen.start"})
+    await session._handle_harness_event({"type": "harness.restart.requested", "reason": "updated the greeting"})
+    assert await wait_for(lambda: "speech.end" in conn.types())
+    begin = next(e for e in conn.events if e["type"] == "speech.begin")
+    final = next(e for e in conn.events if e["type"] == "assistant.final")
+    assert "Restarting now" in final["text"]
+    assert conn.audio
+    await session.handle_control({"type": "playback.ended", "generation": begin["generation"]})
+    await session.close()
 
 
 @pytest.mark.asyncio

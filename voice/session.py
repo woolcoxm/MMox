@@ -450,10 +450,24 @@ class VoiceSession:
                 if call.get("name") != "delegate_coding_task":
                     continue
                 args = call.get("arguments") or {}
+                if not isinstance(args, dict):
+                    args = {}
                 instruction = str(args.get("instruction") or "").strip()
                 problem = ""
-                if not instruction or self.harness is None:
-                    problem = "I didn't catch enough of the job to hand it over. Tell me again?"
+                if self.harness is None:
+                    problem = "My coding team isn't connected right now. Give it a second and ask again?"
+                elif not instruction:
+                    parse_error = str(args.get("__parse_error__") or "")
+                    log.warning(
+                        "delegate_coding_task had no usable instruction (finish_reason=%s, parse_error=%s)",
+                        turn.metrics.get("finish_reason"),
+                        parse_error[:160] or "none",
+                    )
+                    problem = (
+                        "I lost the task details while writing them down. Say it once more?"
+                        if parse_error
+                        else "I didn't catch enough of the job to hand it over. Tell me again?"
+                    )
                 else:
                     try:
                         task = self.harness.submit_task(instruction, source="voice")
@@ -717,6 +731,8 @@ class VoiceSession:
                 )
             elif status == "cancelled" and previous != "cancelled":
                 self._enqueue_announcement("I've stopped that task.")
+        elif typ == "harness.restart.requested":
+            self._enqueue_announcement("Update applied. Restarting now to load my new code.")
 
     def _enqueue_announcement(self, text: str) -> None:
         if self._closed:

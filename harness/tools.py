@@ -99,11 +99,21 @@ TOOL_SCHEMAS: dict[str, dict] = {
         {"command": _STR, "timeout_s": _INT},
         ["command"],
     ),
+    "request_self_restart": _schema(
+        "request_self_restart",
+        "Ask Mox to restart herself so edits to her own app code take effect. Only works when the workspace is Mox's own project. "
+        "Call this after the changes are complete and you have run the relevant tests — the restart happens only after the whole task "
+        "finishes and the review passes. Do not call it for edits to unrelated projects.",
+        {
+            "reason": {**_STR, "description": "Short reason for the restart, e.g. 'updated the Studio restart button'."},
+        },
+        ["reason"],
+    ),
 }
 
 READ_ONLY_TOOLS = ("list_dir", "glob", "grep", "read_file")
 FOREMAN_TOOLS = READ_ONLY_TOOLS
-IMPLEMENTER_TOOLS = ("list_dir", "glob", "grep", "read_file", "edit_file", "write_file", "run_command")
+IMPLEMENTER_TOOLS = ("list_dir", "glob", "grep", "read_file", "edit_file", "write_file", "run_command", "request_self_restart")
 REVIEWER_TOOLS = ("list_dir", "glob", "grep", "read_file", "run_command")
 
 
@@ -145,6 +155,8 @@ class ToolRuntime:
             return f"search {str(args.get('query', '?'))[:50]!r}"
         if name == "run_command":
             return f"run {redact(str(args.get('command', '')), self.secrets)[:100]}"
+        if name == "request_self_restart":
+            return f"restart Mox after this task ({str(args.get('reason', ''))[:100]})"
         return name
 
     async def execute(self, name: str, args: dict, task: Any) -> dict:
@@ -376,6 +388,28 @@ class ToolRuntime:
             raise ToolArgError("content must be a string")
         await self._write_checked(path, content, task)
         return {"ok": True, "result": {"path": self._rel(path), "bytes": len(content.encode("utf-8"))}}
+
+    # ------------------------------------------------------ self-maintenance
+    def _is_mox_workspace(self) -> bool:
+        root = self.workspace.root
+        return (root / "voice" / "server.py").is_file() and (root / "electron" / "main.cjs").is_file()
+
+    async def _tool_request_self_restart(self, args: dict, task: Any) -> dict:
+        reason = str(args.get("reason") or "").strip()
+        if not reason:
+            raise ToolArgError("reason is required")
+        if not self._is_mox_workspace():
+            return {"ok": False, "error": "this workspace is not Mox's own app, so Mox cannot schedule a restart for it"}
+        if not getattr(task, "changes", None):
+            return {"ok": False, "error": "no files have changed in this task yet; make and verify the edits first"}
+        await self.runtime.on_restart_requested(task, reason[:300])
+        return {
+            "ok": True,
+            "result": {
+                "scheduled": True,
+                "note": "Mox will restart after this task finishes and the review passes. Keep working until your final report.",
+            },
+        }
 
     # ------------------------------------------------------------ command tool
     async def _kill_tree(self, proc: asyncio.subprocess.Process) -> None:

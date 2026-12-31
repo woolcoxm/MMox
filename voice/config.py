@@ -94,6 +94,7 @@ class Settings:
     tts_warmup: bool
     workspace_root: str
     harness_max_steps: int
+    harness_foreman_steps: int
     harness_reviewer: bool
     harness_review_rounds: int
     harness_reasoning_effort: str
@@ -137,6 +138,7 @@ class Settings:
             tts_warmup=_bool("TTS_WARMUP", True),
             workspace_root=os.environ.get("MOX_WORKSPACE", str(ROOT)),
             harness_max_steps=int(os.environ.get("HARNESS_MAX_STEPS", "18")),
+            harness_foreman_steps=max(2, min(20, int(os.environ.get("HARNESS_FOREMAN_STEPS", "8")))),
             harness_reviewer=_bool("HARNESS_REVIEWER", True),
             harness_review_rounds=max(1, min(5, int(os.environ.get("HARNESS_REVIEW_ROUNDS", "3")))),
             harness_reasoning_effort=os.environ.get("HARNESS_REASONING_EFFORT", "low").strip() or "low",

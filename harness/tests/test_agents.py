@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 import harness.agents as agents_module
-from harness.agents import HarnessRuntime
+from harness.agents import HarnessError, HarnessRuntime
 from harness.model import CompletionResult, ToolCall
 from voice.config import Settings
 
@@ -33,10 +33,10 @@ def workspace(tmp_path):
     return tmp_path
 
 
-def make_runtime(tmp_path, review_rounds=3):
+def make_runtime(tmp_path, review_rounds=3, reviewer=True):
     settings = replace(
-        Settings.from_env(), workspace_root=str(tmp_path), harness_reviewer=True,
-        harness_review_rounds=review_rounds, harness_max_steps=6, llm_model="test-mox",
+        Settings.from_env(), workspace_root=str(tmp_path), harness_reviewer=reviewer,
+        harness_review_rounds=review_rounds, harness_max_steps=6, harness_foreman_steps=6, llm_model="test-mox",
         harness_reasoning_effort="none",
     )
     rt = HarnessRuntime(settings)
@@ -311,3 +311,197 @@ async def test_task_cancel_marks_cancelled_and_stops_agents(workspace, monkeypat
     assert await wait_for(lambda: task.status == "cancelled")
     assert await wait_for(lambda: rt.is_busy() is False)
     assert not (workspace / ".mox").exists() or True
+
+
+@pytest.mark.asyncio
+async def test_foreman_budget_ends_with_a_tool_free_plan(workspace, monkeypatch):
+    responses = [
+        CompletionResult(
+            content="", tool_calls=[call("read_file", {"path": "README.md"})],
+            finish_reason="tool_calls", usage={"prompt_tokens": 5, "completion_tokens": 3},
+        )
+        for _ in range(6)
+    ]
+    responses += [
+        CompletionResult(content="1. Edit README.\n2. Verify the text.", finish_reason="stop", usage={"prompt_tokens": 10, "completion_tokens": 8}),
+        CompletionResult(
+            content="", tool_calls=[call("edit_file", {"path": "README.md", "old_text": "hello world", "new_text": "hello Mox"})],
+            finish_reason="tool_calls", usage={"prompt_tokens": 12, "completion_tokens": 5},
+        ),
+        CompletionResult(content="Updated README.", finish_reason="stop", usage={"prompt_tokens": 14, "completion_tokens": 5}),
+    ]
+    seen = []
+
+    async def fake_stream(settings, messages, tools, **kwargs):
+        seen.append({"tools": [t["function"]["name"] for t in (tools or [])], "messages": messages})
+        return responses.pop(0)
+
+    monkeypatch.setattr(agents_module, "stream_completion", fake_stream)
+    rt, q = make_runtime(workspace, reviewer=False)
+    task = rt.submit_task("Change the greeting in README.md.")
+    assert await wait_for(lambda: task.status == "completed")
+
+    assert task.plan.startswith("1. Edit README")
+    assert len(seen) == 9
+    assert seen[6]["tools"] == []
+    assert "reached your inspection step budget" in seen[6]["messages"][-1]["content"]
+    assert "hello Mox" in (workspace / "README.md").read_text(encoding="utf-8")
+    events = []
+    while not q.empty():
+        events.append(q.get_nowait())
+    assert any(
+        e["type"] == "harness.activity" and e["activity"]["title"] == "Step budget reached"
+        for e in events
+    )
+
+
+@pytest.mark.asyncio
+async def test_foreman_failure_does_not_abort_the_task(workspace, monkeypatch):
+    calls = {"n": 0}
+    responses = [
+        CompletionResult(
+            content="", tool_calls=[call("edit_file", {"path": "README.md", "old_text": "hello world", "new_text": "hello Mox"})],
+            finish_reason="tool_calls", usage={"prompt_tokens": 12, "completion_tokens": 5},
+        ),
+        CompletionResult(content="Updated README.", finish_reason="stop", usage={"prompt_tokens": 14, "completion_tokens": 5}),
+    ]
+
+    async def fake_stream(settings, messages, tools, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise HarnessError("Foreman model hiccup")
+        return responses.pop(0)
+
+    monkeypatch.setattr(agents_module, "stream_completion", fake_stream)
+    rt, q = make_runtime(workspace, reviewer=False)
+    task = rt.submit_task("Change the greeting in README.md.")
+    assert await wait_for(lambda: task.status == "completed")
+
+    assert "Foreman could not finish a plan" in task.plan
+    assert "hello Mox" in (workspace / "README.md").read_text(encoding="utf-8")
+    assert rt.agents["foreman"].status == "error"
+    assert rt.agents["implementer"].status == "done"
+    events = []
+    while not q.empty():
+        events.append(q.get_nowait())
+    assert any(
+        e["type"] == "harness.activity" and e["activity"]["title"] == "Foreman could not finish the plan"
+        for e in events
+    )
+
+
+def make_self_workspace(tmp_path):
+    (tmp_path / "voice").mkdir()
+    (tmp_path / "voice" / "server.py").write_text("print('mox')\n", encoding="utf-8")
+    (tmp_path / "electron").mkdir()
+    (tmp_path / "electron" / "main.cjs").write_text("// mox shell\n", encoding="utf-8")
+    (tmp_path / "README.md").write_text("# Mox\nhello world\n", encoding="utf-8")
+    return tmp_path
+
+
+def queue_events(q):
+    events = []
+    while not q.empty():
+        events.append(q.get_nowait())
+    return events
+
+
+@pytest.mark.asyncio
+async def test_self_restart_is_scheduled_after_a_clean_task(tmp_path, monkeypatch):
+    workspace = make_self_workspace(tmp_path)
+    responses = [
+        CompletionResult(content="Plan: update the greeting.", finish_reason="stop", usage={"prompt_tokens": 5, "completion_tokens": 4}),
+        CompletionResult(
+            content="",
+            tool_calls=[
+                call("edit_file", {"path": "README.md", "old_text": "hello world", "new_text": "hello Mox"}),
+                call("request_self_restart", {"reason": "updated the Studio greeting"}),
+            ],
+            finish_reason="tool_calls",
+            usage={"prompt_tokens": 10, "completion_tokens": 6},
+        ),
+        CompletionResult(content="Updated the greeting and scheduled a restart.", finish_reason="stop", usage={"prompt_tokens": 12, "completion_tokens": 5}),
+    ]
+
+    async def fake_stream(settings, messages, tools, **kwargs):
+        return responses.pop(0)
+
+    monkeypatch.setattr(agents_module, "stream_completion", fake_stream)
+    rt, q = make_runtime(workspace, reviewer=False)
+    task = rt.submit_task("Update Mox's greeting.")
+    assert await wait_for(lambda: task.status == "completed")
+    assert await wait_for(lambda: task.restart_status == "scheduled")
+    assert task.restart_requested and "Studio greeting" in task.restart_reason
+    events = queue_events(q)
+    restart_events = [e for e in events if e["type"] == "harness.restart.requested"]
+    assert len(restart_events) == 1
+    assert restart_events[0]["taskId"] == task.id
+    assert restart_events[0]["files"] == ["README.md"]
+    assert restart_events[0]["reason"] == "updated the Studio greeting"
+
+
+@pytest.mark.asyncio
+async def test_self_restart_is_skipped_when_review_does_not_pass(tmp_path, monkeypatch):
+    workspace = make_self_workspace(tmp_path)
+    responses = [
+        CompletionResult(content="Plan: update the greeting.", finish_reason="stop", usage={"prompt_tokens": 5, "completion_tokens": 4}),
+        CompletionResult(
+            content="",
+            tool_calls=[
+                call("edit_file", {"path": "README.md", "old_text": "hello world", "new_text": "hello Mox"}),
+                call("request_self_restart", {"reason": "updated the greeting"}),
+            ],
+            finish_reason="tool_calls",
+            usage={"prompt_tokens": 10, "completion_tokens": 6},
+        ),
+        CompletionResult(content="Updated the greeting.", finish_reason="stop", usage={"prompt_tokens": 12, "completion_tokens": 5}),
+        CompletionResult(content="FAIL\nThe greeting test is still missing.", finish_reason="stop", usage={"prompt_tokens": 14, "completion_tokens": 6}),
+    ]
+
+    async def fake_stream(settings, messages, tools, **kwargs):
+        return responses.pop(0)
+
+    monkeypatch.setattr(agents_module, "stream_completion", fake_stream)
+    rt, q = make_runtime(workspace, review_rounds=1)
+    task = rt.submit_task("Update Mox's greeting.")
+    assert await wait_for(lambda: task.status == "needs_attention")
+    assert task.restart_status == "skipped"
+    events = queue_events(q)
+    assert not any(e["type"] == "harness.restart.requested" for e in events)
+    assert any(
+        e["type"] == "harness.activity" and e["activity"]["title"] == "Self-restart skipped"
+        for e in events
+    )
+
+
+@pytest.mark.asyncio
+async def test_self_restart_is_blocked_when_changed_python_does_not_compile(tmp_path, monkeypatch):
+    workspace = make_self_workspace(tmp_path)
+    responses = [
+        CompletionResult(content="Plan: add a helper.", finish_reason="stop", usage={"prompt_tokens": 5, "completion_tokens": 4}),
+        CompletionResult(
+            content="",
+            tool_calls=[
+                call("write_file", {"path": "helper.py", "content": "def broken(\n"}),
+                call("request_self_restart", {"reason": "added a helper"}),
+            ],
+            finish_reason="tool_calls",
+            usage={"prompt_tokens": 10, "completion_tokens": 6},
+        ),
+        CompletionResult(content="Added the helper.", finish_reason="stop", usage={"prompt_tokens": 12, "completion_tokens": 5}),
+    ]
+
+    async def fake_stream(settings, messages, tools, **kwargs):
+        return responses.pop(0)
+
+    monkeypatch.setattr(agents_module, "stream_completion", fake_stream)
+    rt, q = make_runtime(workspace, reviewer=False)
+    task = rt.submit_task("Add a helper.")
+    assert await wait_for(lambda: task.status == "completed")
+    assert task.restart_status == "skipped"
+    events = queue_events(q)
+    assert not any(e["type"] == "harness.restart.requested" for e in events)
+    assert any(
+        e["type"] == "harness.activity" and e["activity"]["title"] == "Self-restart blocked"
+        for e in events
+    )

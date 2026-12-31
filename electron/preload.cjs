@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('voiceRoom', {
   app: {
     info: () => ipcRenderer.invoke('app:info'),
     openLogs: () => ipcRenderer.send('app:open-logs'),
+    restartBackend: (reason) => ipcRenderer.invoke('app:restart-backend', reason || 'requested from the UI'),
   },
   onShortcutToggle: (callback) => subscribe('shortcut:toggle-listening', callback),
 });

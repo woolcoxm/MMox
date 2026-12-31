@@ -25,9 +25,11 @@ Mox does **not** depend on DSH. DSH was the shortcut we considered before we had
 ![Approval card when a command is outside the autonomous allow-list](docs/screenshots/mox-studio-approval.png)
 ![Studio review loop after a failed first review and a passing revision](docs/screenshots/mox-studio-review-loop.png)
 
-The first two Voice Room screenshots are the real Electron window. The earlier studio images are Chromium renders of the same UI driven through the real local backend, real speech models and live `qwen4` agent loops. The review-loop image is a deterministic render of the real Studio UI from `scripts/test-remediation-ui.mjs` with scripted WebSocket states (no live model call). The "Latest live run" images and the Twitch capture below are from the real Electron window.
+The first two Voice Room screenshots are the real Electron window. The earlier studio images are Chromium renders of the same UI driven through the real local backend, real speech models and live `qwen4` agent loops. The review-loop image is a deterministic render of the real Studio UI from `scripts/test-remediation-ui.mjs` with scripted WebSocket states (no live model call). The "Latest live run" images are from the real Electron window. The first Twitch capture below is a frame from FFmpeg's local capture; the live-verified pair is the real Studio while broadcasting and a frame decoded from Twitch's live playback.
 
 ![Frame captured from the Studio window for broadcast](docs/screenshots/mox-twitch-capture.png)
+![The real Mox Studio window while broadcasting live to Twitch](docs/screenshots/mox-twitch-live-verified.png)
+![A frame decoded from Twitch's live playback of Mox](docs/screenshots/mox-twitch-live-delivered.png)
 
 ### Latest live run — the LLM adding a tested feature
 
@@ -54,8 +56,10 @@ Captured from the visible Electron Studio window during a fresh run against the 
 
 - **Foreman → Implementer → Reviewer**, each with its own model context and actual tool permissions:
   - **Foreman:** read-only tools, inspects the project, returns a 2–5 step plan.
-  - **Implementer:** read/list/glob/grep, exact-match `edit_file`, `write_file`, `run_command`; works until done and writes a final report.
+  - **Implementer:** read/list/glob/grep, exact-match `edit_file`, `write_file`, `run_command`; works until done and writes a final report. When the workspace is Mox's own project, it can also call `request_self_restart` after verified edits.
   - **Reviewer:** independent context, no edit tools; inspects diffs, can rerun tests, returns `PASS`, `CONCERNS` or `FAIL` with reasons.
+- **Soft step budgets.** When an agent reaches its last allowed step it is not failed: it gets one final tool-free turn to return its plan or report from what it already gathered, and planning is advisory (if Foreman still cannot finish, the Implementer inspects the workspace directly).
+- **Self-maintenance (Mox editing Mox).** The default workspace is this project, so Mox can repair her own source. After running the relevant tests, the Implementer calls `request_self_restart` with a short reason. The restart is held until the whole task ends with a clean result — completed and `PASS` (or no review needed); a failed/cancelled task or a non-PASS review skips it, and changed Python files that do not compile block it. When a restart is scheduled, the Studio shows `RESTARTING TO APPLY`, Mox says she is restarting, and the Electron shell stops the Python backend, starts a fresh one and reloads the window so the new code is running. In a plain browser (no Electron shell) Mox can only show a toast asking you to restart. A restart reuses the same workspace and `.env.local`; the in-memory conversation and task history are reset, and checkpoints under `.mox/checkpoints` remain the rollback path if a boot fails.
 - **Bounded review/remediation loop.** A `FAIL` or `CONCERNS` verdict goes back to the Implementer with the concrete Review findings, not just a badge. The Implementer fixes, retests and reports again; a fresh Reviewer pass checks the updated diff and whether the earlier findings were actually resolved. This repeats until `PASS` or the budget (`HARNESS_REVIEW_ROUNDS`, default 3 total passes including the first) is spent. Each round’s report, verdict and reasons stay available in Plan. An unresolved review ends as **NEEDS ATTENTION**, never as a clean completion, and Mox says the verdict out loud. There is no automatic rollback after an unresolved review — the Changes tab and checkpoint are the recovery path.
 - **One autonomous coding task at a time** for now. The endpoint's 32 slots / eight large conversations are not yet used for parallel implementers.
 - **Real detail, no invented thoughts.** Agent cards show live status and activity, input/output/cached token counts, LLM steps, tool calls, context size and last latency. The LLM tab streams the actual model content (and `reasoning_content` only if the endpoint supplies it; qwen4 does not here). The activity feed logs LLM steps, tool calls, results, checkpoints, reviews and approvals.
@@ -81,7 +85,9 @@ Captured from the visible Electron Studio window during a fresh run against the 
 - Default URL: `rtmps://live.twitch.tv/app`, bitrate `4500k`, key from `.env.local`. The renderer never receives the stream key.
 - A silent audio track is included by default. An explicit `TWITCH_AUDIO_DEVICE` (for example `Microphone (JBL Quantum350 Wireless)`) broadcasts that microphone. **No microphone is included unless you set this.**
 - UI: Twitch offline/starting/live status, live elapsed timer, **GO LIVE / STOP STREAM**, missing-key/FFmpeg errors as toasts and status title, and automatic capture-region updates when the window moves or changes between Studio and Compact.
-- **Verified locally:** a real Electron Studio capture produced a 6.98 s FLV (3.19 MB), `h264` 1280×720 at 30 fps + `aac`, and the UI moved OFFLINE → LIVE → OFFLINE. **Not yet tested:** sending to Twitch's actual ingest, because no stream key has been provided. The local test used a file path instead of `rtmps://…` with the same FFmpeg pipeline.
+- **Verified to Twitch's real ingest:** the Studio connected with a real stream key, Twitch reported the channel live, and a frame decoded from Twitch's HLS playback showed the running Studio at 1280×720. The live source playlist reported 1280×720 at 30 fps; a 16 s sample of eight completed HLS segments decoded as H.264 High, 1280×720, 30/1 fps, with stereo AAC at 48 kHz. Measured received bitrate averaged **4.30 Mbps** (encoder target: 4500 kbps video + 160 kbps audio; Twitch advertised a 4.71 Mbps source variant), with no stream error reported during the probe.
+- **RTMPS trust fix:** FFmpeg's Windows GnuTLS build has no default CA store on this machine, so Twitch initially failed with `Peer certificate failed verification`. Mox now passes the CA bundle from the already-pinned `certifi` package to FFmpeg with `-ca_file`; certificate verification stays enabled.
+- **Local capture regression:** a real Electron Studio capture also produced a 6.98 s FLV (3.19 MB), `h264` 1280×720 at 30 fps + `aac`, and the UI moved OFFLINE → LIVE → OFFLINE using a local file output.
 
 ## Start Mox
 
@@ -107,7 +113,7 @@ While awake:
 - **Directly in Studio:** type an assignment in **ASSIGNMENT** and press **START TASK** (or Enter). This bypasses the presence model and hands the task straight to Foreman.
 - Watch: Foreman plans → Implementer edits/tests → Reviewer checks. A non-passing review sends the Implementer back with the findings, and the next Reviewer pass verifies the fix. Use the tabs to inspect the round history, diffs, any approvals and the live LLM stream.
 - If Mox asks for approval, click **APPROVE** or **DENY** in the Approvals tab. **CANCEL** stops the active task and its subprocesses.
-- Task limits: one running task, max 18 Implementer steps per pass, max 6 Foreman steps, max 5 Reviewer steps, 3 review passes by default (`HARNESS_REVIEW_ROUNDS`, 1–5), and a 120 s default command timeout (5–300 s per command).
+- Task limits: one running task, max 18 Implementer steps per pass, max 8 Foreman steps (`HARNESS_FOREMAN_STEPS`, 2–20), max 5 Reviewer steps, 3 review passes by default (`HARNESS_REVIEW_ROUNDS`, 1–5), and a 120 s default command timeout (5–300 s per command).
 
 ### Twitch setup
 
@@ -209,7 +215,8 @@ RTX 3060 12 GB, 22 logical CPUs, Windows 11, qwen4 through the local endpoint.
 | Fresh live demo (visible Electron Studio) | **137 s**; `cheer(name)` + pytest added; 2 files changed; **4 passed**; Reviewer **PASS**, 1/3 rounds; 0 console/page errors |
 | Studio UI | 4 agent cards; plan/changes/approvals/LLM tabs; no console/page errors in live runs |
 | Review/remediation loop | Scripted end-to-end through the real streaming parser and tool runtime: round 1 **FAIL** → Implementer fixes → round 2 **PASS**. Budget-exhausted **CONCERNS** ends **NEEDS ATTENTION**. Deterministic Edge check covers reviewing, fixing, round history, PASS and unresolved UI with no page/console errors. |
-| Twitch capture | 6.98 s local FLV, 3.19 MB, H.264 1280×720 @ 30 fps + AAC; LIVE → STOP → OFFLINE verified in real Electron |
+| Twitch live ingest | Channel live; Twitch HLS decoded at **1280×720, 30 fps, H.264 High + stereo AAC 48 kHz**; **4.30 Mbps** average measured over 16 s; encoder target 4500k video + 160k audio; TCP/TLS connection stable |
+| Twitch local capture | 6.98 s local FLV, 3.19 MB, H.264 1280×720 @ 30 fps + AAC; LIVE → STOP → OFFLINE verified in real Electron |
 | Backend test suite | **37 passed** (`voice/tests` + `harness/tests`) |
 | Electron shell | Always-on-top, pin toggle, global shortcut registered, voice switch, fake-mic wake/sleep, clean close (backend stops) |
 
@@ -257,13 +264,14 @@ All settings are read from `.env.local` (existing process environment variables 
 | `LLM_BASE_URL` | — | OpenAI-compatible base URL; Mox appends `/chat/completions` |
 | `LLM_API_KEY` | — | Bearer key; stays in the backend |
 | `LLM_MODEL` | `qwen4` | Model id |
-| `LLM_MAX_TOKENS` | `220` | Upper bound for a spoken presence reply |
+| `LLM_MAX_TOKENS` | `220` | Upper bound for a spoken presence reply; tool-call turns always get at least 1024 tokens so a full delegation instruction fits in the JSON arguments |
 | `ASSISTANT_NAME` | `Mox` | Character name |
 | `TTS_VOICE` | `af_heart` | `af_heart`, `af_nova`, `bf_emma`, `bf_isabella` |
 | `TTS_SPEED` | `1.03` | 0.75–1.3 |
 | `ENDPOINT_SILENCE_MS` | `576` | Pause that ends your spoken turn |
 | `MOX_WORKSPACE` | this project | Project folder the coding harness may read/edit/test |
 | `HARNESS_MAX_STEPS` | `18` | Implementer model-step budget |
+| `HARNESS_FOREMAN_STEPS` | `8` | Foreman inspection budget (2–20); at the last step it gets one tool-free turn to return the plan |
 | `HARNESS_REVIEWER` | `true` | Run independent Reviewer when files changed |
 | `HARNESS_REVIEW_ROUNDS` | `3` | Max Implementer→Reviewer passes per task (clamped to 1–5); non-passing rounds send findings back to the Implementer |
 | `HARNESS_REASONING_EFFORT` | `low` | Worker model reasoning effort (presence uses `none`) |
@@ -282,7 +290,7 @@ All settings are read from `.env.local` (existing process environment variables 
 5. **Voice-only approval is intentionally not enabled.** Risky commands need the Studio Approvals button.
 6. **The face is stylized, not photoreal.** It is alive through timing, eyes, brows, mouth and audio envelopes — an original Max-inspired broadcast head.
 7. **Real JBL headset echo cancellation is still unverified.** The fake-microphone Electron test proves capture/permissions; the barge-in test proves backend reaction in 131 ms. Try yours with the JBL headset; if Mox interrupts itself on speaker echo, use the boom mic.
-8. **Twitch ingest with a real key is unverified.** The local FFmpeg capture/encode/FLV pipeline is verified. Audio is silent or an explicitly configured microphone; routing Mox's TTS into the Twitch mix without broadcasting the user's mic is not built yet.
+8. **Twitch stream audio is silent or your microphone.** Routing Mox's TTS into the Twitch mix without broadcasting the user's mic is not built yet. Real RTMPS ingest with a key is verified; Twitch's stream title/category still need to be set in the Twitch dashboard.
 9. **Strong guardrails, not a hard OS sandbox.** See the safety section above. Untrusted agent-authored test code still runs as your Windows user. Add container/VM isolation before letting Mox loose on untrusted repositories or prompts.
 10. **Model endpoint is a dependency.** No automatic fallback. If qwen4 is congested, voice/agents wait or error; cancel and retry, or configure another endpoint.
 11. **Electron runs with `--no-sandbox` on this machine.** Electron 43's Chromium sandbox crashed on startup here; the renderer is local-only, context-isolated, has no Node integration and loads a token-protected localhost page. Revisit this when packaging.

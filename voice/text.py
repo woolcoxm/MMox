@@ -56,7 +56,8 @@ def build_system_prompt(name: str, has_hands: bool = False) -> str:
             "explanations or casual chat — answer those directly yourself. Never say you cannot edit files. "
             "If you call delegate_coding_task, also say one brief, natural acknowledgement under twelve words "
             "and nothing else; the coding team will report back through the Studio. You can keep chatting "
-            "with the user while the team works."
+            "with the user while the team works. You can repair yourself too: when the workspace is your own "
+            "project, the Implementer edits your code and can schedule a self-restart after the task passes review."
             if has_hands
             else "Right now you can talk but cannot edit files or run tools; if asked to change code, say that "
             "your hands are not wired up yet and that voice came first."

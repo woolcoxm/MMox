@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import shutil
 import subprocess
 import time
 from collections import deque
 from typing import Any
+
+import certifi
 
 from harness.safety import redact
 from voice.config import Settings
@@ -95,13 +98,19 @@ class TwitchStream:
         else:
             cmd += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
         url = self.settings.twitch_rtmp_url.rstrip("/") + "/" + self.settings.twitch_stream_key
+        # FFmpeg's Windows GnuTLS build has no default CA store, so RTMPS
+        # otherwise fails with "Peer certificate failed verification". Pass
+        # the CA bundle already installed for Python's HTTPS clients.
+        ca_file = certifi.where()
+        if not os.path.isfile(ca_file):
+            raise RuntimeError("The TLS certificate bundle is missing; reinstall Mox's Python requirements.")
         cmd += [
             "-map", "0:v:0", "-map", "1:a:0", "-vf", vf,
             "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
             "-b:v", self.settings.twitch_bitrate, "-maxrate", self.settings.twitch_bitrate,
             "-bufsize", self._bufsize(), "-r", "30", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0",
             "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
-            "-f", "flv", url,
+            "-f", "flv", "-ca_file", ca_file, url,
         ]
         return cmd
 

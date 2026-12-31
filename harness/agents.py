@@ -105,6 +105,9 @@ class TaskRecord:
     approval_id: str | None = None
     cancel_requested: bool = False
     agents_used: list[str] = field(default_factory=list)
+    restart_requested: bool = False
+    restart_reason: str = ""
+    restart_status: str = ""  # "" | pending | scheduled | skipped
 
     def public(self) -> dict:
         return {
@@ -128,6 +131,9 @@ class TaskRecord:
             "approvalId": self.approval_id,
             "createdAt": self.created_at,
             "updatedAt": self.updated_at,
+            "restartRequested": self.restart_requested,
+            "restartReason": self.restart_reason,
+            "restartStatus": self.restart_status,
         }
 
 
@@ -229,6 +235,7 @@ class HarnessRuntime:
                 "reviewer": self.settings.harness_reviewer,
                 "reviewRounds": self.settings.harness_review_rounds,
                 "maxSteps": self.settings.harness_max_steps,
+                "foremanSteps": self.settings.harness_foreman_steps,
                 "model": self.model,
             },
         }
@@ -299,6 +306,10 @@ class HarnessRuntime:
                 if self.agents[aid].status in {"running", "waiting"}:
                     await self._update_agent(aid, status="error", activity="Stopped on an error")
         finally:
+            if task.restart_requested and task.restart_status == "pending":
+                # A failed, cancelled or otherwise unfinished task must never
+                # restart the app: half-applied changes would be loaded.
+                await self._finish_restart(task, allowed=False)
             self._cancel_approvals_for_task(task)
             self._runner = None
 
@@ -310,6 +321,71 @@ class HarnessRuntime:
         task.checkpoints.append(info)
         await self._update_task(task)
         self._activity("system", "Studio", "checkpoint", "Checkpoint saved", f"{info['files']} files · {info['bytes'] // 1024} KB kept in .mox/checkpoints", "info")
+
+    async def on_restart_requested(self, task: TaskRecord, reason: str) -> None:
+        """Record a self-restart request; the runner decides when it may happen."""
+        await self._update_task(
+            task,
+            restart_requested=True,
+            restart_reason=reason[:300],
+            restart_status="pending",
+        )
+        self._activity(
+            task.current_agent_id or "system",
+            self.agents[task.current_agent_id].role if task.current_agent_id else "Studio",
+            "restart",
+            "Self-restart requested",
+            f"{reason[:300]} · Mox will restart after this task finishes and its review passes.",
+            "warn",
+        )
+
+    def _changed_python_errors(self, task: TaskRecord) -> list[str]:
+        errors: list[str] = []
+        for rel in task.changes:
+            if not rel.lower().endswith(".py"):
+                continue
+            path = self.workspace.root / rel
+            try:
+                compile(path.read_text(encoding="utf-8"), str(path), "exec")
+            except (OSError, SyntaxError, ValueError) as exc:
+                errors.append(f"{rel}: {exc}")
+        return errors
+
+    async def _finish_restart(self, task: TaskRecord, allowed: bool) -> None:
+        if not task.restart_requested or task.restart_status != "pending":
+            return
+        if not allowed:
+            await self._update_task(task, restart_status="skipped")
+            self._activity(
+                "system", "Studio", "restart", "Self-restart skipped",
+                "The task did not finish with a clean review, so Mox kept the running version.",
+                "warn",
+            )
+            return
+        errors = self._changed_python_errors(task)
+        if errors:
+            await self._update_task(task, restart_status="skipped")
+            self._activity(
+                "system", "Studio", "restart", "Self-restart blocked",
+                "Changed Python failed to compile: " + "; ".join(errors)[:800],
+                "error",
+            )
+            return
+        await self._update_task(task, restart_status="scheduled")
+        self._activity(
+            "system", "Studio", "restart", "Restarting to apply updates",
+            f"{task.restart_reason} · {len(task.changes)} file(s) changed",
+            "success",
+        )
+        self.publish(
+            "harness.restart.requested",
+            {
+                "taskId": task.id,
+                "reason": task.restart_reason,
+                "files": sorted(task.changes),
+                "verdict": task.verdict or "",
+            },
+        )
 
     async def on_file_changed(self, task: TaskRecord, path: str, diff: str, existed: bool) -> None:
         await self._update_task(task)
@@ -418,6 +494,8 @@ class HarnessRuntime:
         max_steps: int,
         max_tokens: int,
         temperature: float,
+        final_instruction: str = "You have reached your step budget. Do not call any tools. "
+        "Using what you have already gathered, return your final report now in plain text.",
     ) -> AgentResult:
         agent = self.agents[agent_id]
         messages: list[dict] = [
@@ -430,6 +508,7 @@ class HarnessRuntime:
         await self._update_agent(agent_id, status="running", started_at=time.time())
         schemas = self.tools.schemas(allowed_tools)
         last_content = ""
+        budget_exhausted = False
 
         for step in range(1, max_steps + 1):
             if task.cancel_requested:
@@ -477,15 +556,25 @@ class HarnessRuntime:
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": payload})
 
             if step == max_steps:
-                raise HarnessError(f"{agent.role} used its {max_steps}-step budget without finishing")
+                # Running out of tool steps is not a failed task. Keep what was
+                # learned and give the agent one tool-free turn to deliver its
+                # plan or report instead of throwing the whole task away.
+                budget_exhausted = True
+                self._activity(
+                    agent_id, agent.role, "phase", "Step budget reached",
+                    "Asking for the final report with tools disabled.", "warn",
+                )
+                break
 
         if not last_content:
-            # Some models emit an empty final message; ask for a plain final report once.
-            messages.append({"role": "user", "content": "Return your final report now, in plain text. Do not call more tools."})
+            # Some models emit an empty final message, or run out of steps while
+            # still calling tools. Ask for a plain final report once without
+            # offering any tools, so it cannot keep exploring forever.
+            messages.append({"role": "user", "content": final_instruction})
             self.streams[agent_id] = {"content": "", "reasoning": "", "step": max_steps + 1}
             self.publish("harness.llm.reset", {"agentId": agent_id, "step": max_steps + 1})
             result = await stream_completion(
-                self.settings, messages, schemas, temperature=temperature, max_tokens=max_tokens,
+                self.settings, messages, [], temperature=temperature, max_tokens=max_tokens,
                 reasoning_effort=self.settings.harness_reasoning_effort, model=self.model,
                 on_delta=self._stream_callback(agent, max_steps + 1, task),
             )
@@ -495,6 +584,8 @@ class HarnessRuntime:
             self.publish("harness.agent", {"agent": agent.public()})
             last_content = result.content.strip()
             if result.tool_calls or not last_content:
+                if budget_exhausted:
+                    raise HarnessError(f"{agent.role} used its {max_steps}-step budget and did not produce a final report")
                 raise HarnessError(f"{agent.role} did not produce a final report")
         return AgentResult(text=last_content, steps=step, messages=messages)
 
@@ -533,6 +624,8 @@ class HarnessRuntime:
             out = (res.get("output") or "").strip().replace("\r", "")
             tail = " · ".join(out.splitlines()[:2])[:180]
             return f"exit {res.get('exit_code')} · {tail or 'no output'}"
+        if name == "request_self_restart":
+            return "restart scheduled after this task"
         return json.dumps(res, ensure_ascii=False)[:200]
 
     async def _run_tool_call(self, task: TaskRecord, agent: AgentRecord, call: ToolCall, allowed_tools: tuple[str, ...]) -> dict:
@@ -572,6 +665,7 @@ class HarnessRuntime:
         system = (
             "You are Mox's Foreman, a senior software engineer planning work inside a local project. "
             "You have read-only tools. Inspect only the files needed to understand the task and project conventions. "
+            "Use at most three or four tool calls; as soon as you know enough, stop calling tools and write the plan. "
             "Do not try to edit files or run arbitrary commands. Then produce a concise, concrete plan of two to five steps "
             "for an Implementer who has read/edit/write/test tools. Name the key files and the verification command. "
             "Favor the smallest robust change. Do not ask the user questions; make sensible decisions. "
@@ -591,6 +685,8 @@ class HarnessRuntime:
             "never claim a test passed unless you ran it and saw the output. "
             "Use run_command for routine test/typecheck commands (they run automatically); other commands may wait for human approval. "
             "If a command is denied, do not try to work around the policy. "
+            "If the workspace is Mox's own project and you change her code, run the relevant tests, then call "
+            "request_self_restart with a short reason so the running app reloads your changes. "
             "When the task is complete, stop calling tools and give a concise final report: changed files, tests run and their result, and risks. "
             "Do not ask the user for permission; the harness handles approvals."
         )
@@ -647,13 +743,33 @@ class HarnessRuntime:
         self._activity("system", "Studio", "phase", "Foreman starts", "Inspecting the project and drafting a plan…", "info")
 
         sys_p, user_p = self._foreman_prompt(task)
-        plan_res = await self._agent_loop(
-            task, "foreman", "planning", sys_p, user_p, FOREMAN_TOOLS,
-            max_steps=6, max_tokens=1400, temperature=0.2,
-        )
-        await self._update_task(task, plan=plan_res.text, current_agent_id=None)
-        await self._update_agent("foreman", status="done", activity="Plan delivered")
-        self._activity("foreman", "Foreman", "plan", "Plan ready", plan_res.text[:900], "success")
+        plan_text = ""
+        foreman_ok = False
+        try:
+            plan_res = await self._agent_loop(
+                task, "foreman", "planning", sys_p, user_p, FOREMAN_TOOLS,
+                max_steps=max(2, int(self.settings.harness_foreman_steps)),
+                max_tokens=1400, temperature=0.2,
+                final_instruction="You have reached your inspection step budget. Do not call any tools. "
+                "Using what you have already read, return the complete, concrete plan now as plain text.",
+            )
+            plan_text = plan_res.text
+            foreman_ok = True
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            # Planning is advisory. If the Foreman runs out of road, let the
+            # Implementer inspect the workspace directly instead of failing the
+            # whole task before any work starts.
+            detail = redact(str(exc), self.secrets)[:1200]
+            await self._update_agent("foreman", status="error", activity="Plan skipped — Implementer will inspect directly")
+            self._activity("foreman", "Foreman", "error", "Foreman could not finish the plan", detail[:600], "warn")
+        if not plan_text:
+            plan_text = "(Foreman could not finish a plan. Implementer: inspect the workspace yourself, then complete the task.)"
+        await self._update_task(task, plan=plan_text, current_agent_id=None)
+        if foreman_ok:
+            await self._update_agent("foreman", status="done", activity="Plan delivered")
+            self._activity("foreman", "Foreman", "plan", "Plan ready", plan_text[:900], "success")
 
         await self._update_task(task, status="implementing", phase="implementing")
         self._activity("system", "Studio", "phase", "Implementer starts", "Working on the task with read, edit and test tools…", "info")
@@ -780,6 +896,11 @@ class HarnessRuntime:
                 f"{changes_n} file(s) changed{review_note}",
                 "success",
             )
+
+        # A self-restart only happens after a clean finish. The UI (Electron)
+        # reacts to this event; the backend stays up until the window reloads.
+        restart_ok = task.status == "completed" and task.verdict in {"", "PASS"}
+        await self._finish_restart(task, allowed=restart_ok)
 
     # ---------------------------------------------------------------- streams
     def stream_status(self) -> dict:

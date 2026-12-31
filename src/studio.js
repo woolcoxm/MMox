@@ -38,6 +38,7 @@
     activitySeen: new Set(), feedCount: 0, streams: new Map(), currentLlmAgent: null,
     llmPending: false, tab: 'plan', stream: { state: 'offline', available: false, hasKey: false, error: '' },
     lastStreamError: '', lastSubmitted: '', bounds: null, streamTicker: null,
+    restartArmed: false, restarting: false, restartTimer: null,
   };
 
   function esc(value) {
@@ -166,6 +167,9 @@
       case 'harness.stream':
         if (msg.stream) applyStream(msg.stream);
         break;
+      case 'harness.restart.requested':
+        scheduleSelfRestart(msg);
+        break;
       case 'harness.error':
         if (msg.message) {
           toast(msg.message, 'error', 6500);
@@ -291,6 +295,36 @@
     return !!task && BUSY_STATES.has(task.status);
   }
 
+  function scheduleSelfRestart(msg) {
+    if (S.restartArmed || S.restarting) return;
+    S.restartArmed = true;
+    const reason = String(msg.reason || 'update applied');
+    const bridge = window.voiceRoom?.app?.restartBackend;
+    if (!bridge) {
+      toast('Update applied. Restart Mox (Start Mox.cmd) to load the changes.', 'good', 12000);
+      return;
+    }
+    toast('Update applied. Restarting Mox to load the new code…', 'good', 12000);
+    const attempt = async () => {
+      if (S.restarting) return;
+      if (taskBusy(S.task)) {
+        S.restartTimer = setTimeout(attempt, 1500);
+        return;
+      }
+      S.restarting = true;
+      try {
+        const result = await bridge(reason);
+        if (result && result.ok === false) throw new Error(result.error || 'see logs');
+      } catch (error) {
+        S.restarting = false;
+        S.restartArmed = false;
+        toast(`Could not restart Mox: ${error?.message || error}`, 'error', 9000);
+      }
+    };
+    // Give Mox time to speak the completion update before the node restarts.
+    S.restartTimer = setTimeout(attempt, 8000);
+  }
+
   function renderControls() {
     if (!els.startBtn) return;
     const task = S.task;
@@ -329,6 +363,8 @@
     } else {
       now = 'voice or type';
     }
+    if (task && task.restartStatus === 'scheduled') now += `${now ? ' · ' : ''}RESTARTING TO APPLY`;
+    else if (task && task.restartRequested && task.restartStatus === 'skipped') now += `${now ? ' · ' : ''}RESTART SKIPPED`;
     els.taskState.textContent = label;
     els.taskState.dataset.status = task ? task.status : '';
     els.taskNow.textContent = now;

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jungle Fire — Vietnam FPS Prototype</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body data-state="menu">
+  <canvas id="scene"></canvas>
+
+  <!-- HUD -->
+  <div id="hud">
+    <div id="crosshair">
+      <span class="ch ch-t"></span>
+      <span class="ch ch-b"></span>
+      <span class="ch ch-l"></span>
+      <span class="ch ch-r"></span>
+    </div>
+    <div id="hitmarker" class="hidden">&#10005;</div>
+    <div id="damageVignette"></div>
+
+    <div id="hudBottomLeft">
+      <div class="hudLabel">HEALTH</div>
+      <div id="healthBar"><div id="healthFill"></div></div>
+      <div id="healthText">100</div>
+    </div>
+
+    <div id="hudBottomRight">
+      <div class="hudLabel">M4A1 — 5.56mm</div>
+      <div id="ammoText">30 <span class="ammoReserve">/ 120</span></div>
+      <div id="reloadText" class="hidden">RELOADING…</div>
+    </div>
+
+    <div id="hudTopRight">
+      <div class="hudLabel">SCORE</div>
+      <div id="scoreText">0</div>
+      <div class="hudLabel">WAVE</div>
+      <div id="waveText">1</div>
+    </div>
+
+    <div id="waveBanner" class="hidden">WAVE 1 INCOMING</div>
+  </div>
+
+  <!-- Start screen -->
+  <div id="startScreen" class="overlay">
+    <h1>JUNGLE FIRE</h1>
+    <p class="subtitle">Vietnam, 1968 — hold the landing zone against wave after wave.</p>
+    <ul class="controls">
+      <li><b>Click</b> — lock mouse &amp; start</li>
+      <li><b>W A S D</b> — move</li>
+      <li><b>Shift</b> — sprint</li>
+      <li><b>Mouse</b> — look</li>
+      <li><b>Left click</b> — fire (hold for auto)</li>
+      <li><b>R</b> — reload</li>
+    </ul>
+    <p class="prompt">Click anywhere to deploy</p>
+  </div>
+
+  <!-- Game over screen -->
+  <div id="gameOverScreen" class="overlay hidden">
+    <h1>K.I.A.</h1>
+    <p class="subtitle">You were killed in action.</p>
+    <p>Final score: <span id="finalScore">0</span></p>
+    <p>Waves survived: <span id="finalWave">0</span></p>
+    <button id="restartBtn">RESTART</button>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

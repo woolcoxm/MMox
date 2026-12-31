@@ -12,6 +12,14 @@ from .config import Settings
 
 log = logging.getLogger("voice.llm")
 
+# A spoken reply is deliberately capped short (LLM_MAX_TOKENS, 220 by default),
+# but a tool call must fit its whole JSON argument object in the same budget.
+# A complete delegation instruction is routinely 300-500 tokens, so with the
+# spoken cap the acknowledgement streamed fine while the tool-call arguments
+# were cut off mid-string (finish_reason="length") and could never be parsed.
+# Tool-enabled turns therefore always get at least this much room.
+TOOL_OUTPUT_MIN_TOKENS = 1024
+
 
 class LLMError(RuntimeError):
     pass
@@ -44,7 +52,11 @@ async def stream_chat(
         "messages": messages,
         "stream": True,
         "temperature": settings.llm_temperature,
-        "max_tokens": settings.llm_max_tokens,
+        "max_tokens": (
+            max(settings.llm_max_tokens, TOOL_OUTPUT_MIN_TOKENS)
+            if tools
+            else settings.llm_max_tokens
+        ),
         "top_p": 0.9,
     }
     if settings.llm_reasoning_effort and settings.llm_reasoning_effort.lower() not in {"default", "model"}:
@@ -93,8 +105,13 @@ async def stream_chat(
                         fn = tc.get("function") or {}
                         if fn.get("name"):
                             acc["name"] += str(fn["name"])
-                        if fn.get("arguments"):
-                            acc["arguments"] += str(fn["arguments"])
+                        raw_arguments = fn.get("arguments")
+                        # A few OpenAI-compatible servers send already-parsed
+                        # objects instead of the usual JSON string. Accept both.
+                        if isinstance(raw_arguments, (dict, list)):
+                            raw_arguments = json.dumps(raw_arguments, ensure_ascii=False)
+                        if raw_arguments:
+                            acc["arguments"] += str(raw_arguments)
                     content = delta.get("content")
                     if content:
                         if "ttft_ms" not in metrics:
@@ -118,6 +135,13 @@ async def stream_chat(
                     raise ValueError("arguments must be an object")
             except Exception as exc:  # noqa: BLE001
                 args = {"__parse_error__": str(exc)[:200]}
+                log.warning(
+                    "tool call %s has unusable arguments (finish_reason=%s, chars=%d): %s",
+                    acc["name"],
+                    metrics.get("finish_reason"),
+                    len(acc["arguments"]),
+                    str(exc)[:160],
+                )
             parsed.append(
                 {
                     "id": acc["id"] or f"call_{idx}_{int(start * 1000)}",

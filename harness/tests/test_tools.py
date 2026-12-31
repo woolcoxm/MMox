@@ -17,6 +17,7 @@ class FakeRuntime:
         self.approvals = []
         self.checkpoints = []
         self.changes = []
+        self.restarts = []
 
     async def ensure_task_checkpoint(self, task, label):
         if task.checkpoints:
@@ -29,6 +30,9 @@ class FakeRuntime:
     async def request_approval(self, task, kind, title, detail, reason):
         self.approvals.append({"kind": kind, "title": title, "detail": detail, "reason": reason})
         return self.allow
+
+    async def on_restart_requested(self, task, reason):
+        self.restarts.append(reason)
 
 
 def make_runtime(tmp_path, allow=False):
@@ -58,6 +62,30 @@ async def test_file_tools_read_edit_write_and_record_diff(tmp_path):
     assert write["ok"] and (tmp_path / "docs" / "new.md").read_text(encoding="utf-8") == "# New\n"
     assert task.checkpoints
     assert any(c[0] == "README.md" for c in fake.changes)
+
+
+@pytest.mark.asyncio
+async def test_request_self_restart_requires_mox_workspace_and_changes(tmp_path):
+    tools, task, fake = make_runtime(tmp_path)
+    task.changes["README.md"] = "diff"
+    out = await tools.execute("request_self_restart", {"reason": "test change"}, task)
+    assert not out["ok"] and "not Mox's own app" in out["error"]
+    assert fake.restarts == []
+
+    (tmp_path / "voice").mkdir()
+    (tmp_path / "voice" / "server.py").write_text("print('mox')\n", encoding="utf-8")
+    (tmp_path / "electron").mkdir()
+    (tmp_path / "electron" / "main.cjs").write_text("// mox shell\n", encoding="utf-8")
+
+    task.changes.clear()
+    out = await tools.execute("request_self_restart", {"reason": "test change"}, task)
+    assert not out["ok"] and "no files have changed" in out["error"]
+    assert fake.restarts == []
+
+    task.changes["README.md"] = "diff"
+    out = await tools.execute("request_self_restart", {"reason": "test change"}, task)
+    assert out["ok"] and out["result"]["scheduled"] is True
+    assert fake.restarts == ["test change"]
 
 
 @pytest.mark.asyncio
@@ -122,4 +150,3 @@ async def test_auto_allowed_git_status_runs_without_approval(tmp_path):
     out = await tools.execute("run_command", {"command": "git status --short"}, task)
     assert out["ok"] and out["result"]["exit_code"] == 0
     assert not fake.approvals
-

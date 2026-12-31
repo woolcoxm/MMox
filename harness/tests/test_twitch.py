@@ -1,5 +1,7 @@
 from dataclasses import replace
 
+import certifi
+
 from harness.twitch import TwitchStream
 from voice.config import Settings
 
@@ -35,6 +37,7 @@ def test_command_captures_the_window_rectangle_and_encodes_for_twitch():
     assert "aac" in text and "-f flv" in text
     assert "rtmps://live.twitch.tv/app/test-key" in text
     assert "thread_queue_size" not in text
+    assert "-ca_file " in text and certifi.where() in text
 
 
 def test_optional_microphone_audio_and_odd_size_rounding():
